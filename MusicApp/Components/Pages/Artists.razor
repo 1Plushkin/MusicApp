@@ -1,0 +1,285 @@
+@page "/artists"
+@rendermode InteractiveServer
+@using Microsoft.EntityFrameworkCore
+@using MusicApp.Models
+@using MusicApp.Services
+
+<PageTitle>Исполнители</PageTitle>
+
+<h1>Исполнители</h1>
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <p class="text-muted mb-0">Список исполнителей и количество их треков.</p>
+    <button type="button" class="btn btn-primary" @onclick="OpenAddModal">
+        <i class="bi bi-plus-lg" aria-hidden="true"></i> Добавить
+    </button>
+</div>
+
+@if (loading)
+{
+    <LoadingIndicator />
+}
+else if (loadError is not null)
+{
+    <div class="alert alert-danger" role="alert">@loadError</div>
+}
+else if (artists.Count == 0)
+{
+    <EmptyState Message="Список исполнителей пуст." />
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>Имя</th>
+                    <th>Страна</th>
+                    <th class="text-center">Треков</th>
+                    <th class="text-end">Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var artist in artists)
+                {
+                    <tr>
+                        <td>@artist.Name</td>
+                        <td>@(artist.Country ?? "—")</td>
+                        <td class="text-center">
+                            <span class="badge rounded-pill text-bg-secondary">@(artist.Tracks?.Count ?? 0)</span>
+                        </td>
+                        <td class="text-end">
+                            <button type="button" class="btn btn-sm btn-outline-primary me-1" @onclick="() => OpenEditModal(artist)">Изменить</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => OpenDeleteModal(artist)">Удалить</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@* Модальное окно добавления/редактирования исполнителя. *@
+@if (showFormModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(isNew ? "Добавить исполнителя" : "Изменить исполнителя")</h5>
+                    <button type="button" class="btn-close" aria-label="Закрыть" @onclick="CloseFormModal"></button>
+                </div>
+                <div class="modal-body">
+                    <ArtistForm Artist="editingArtist" Error="@formError" OnSubmit="SaveArtistAsync" OnCancel="CloseFormModal" />
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop fade show"></div>
+}
+
+@* Модальное окно подтверждения удаления. *@
+@if (showDeleteModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Удаление исполнителя</h5>
+                    <button type="button" class="btn-close" aria-label="Закрыть" @onclick="CloseDeleteModal"></button>
+                </div>
+                <div class="modal-body">
+                    @if (artistToDelete is not null)
+                    {
+                        @if ((artistToDelete.Tracks?.Count ?? 0) > 0)
+                        {
+                            <div class="alert alert-danger" role="alert">
+                                <strong>Удаление невозможно.</strong>
+                                У исполнителя «@artistToDelete.Name» есть треки (@(artistToDelete.Tracks?.Count ?? 0) шт.).
+                                Сначала удалите или переназначьте его треки.
+                            </div>
+                        }
+                        else
+                        {
+                            <p class="mb-0">Вы действительно хотите удалить исполнителя «@artistToDelete.Name»?</p>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(deleteError))
+                        {
+                            <div class="alert alert-danger mt-3" role="alert">@deleteError</div>
+                        }
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="CloseDeleteModal">Отмена</button>
+                    @if (artistToDelete is not null && (artistToDelete.Tracks?.Count ?? 0) == 0)
+                    {
+                        <button type="button" class="btn btn-danger" @onclick="ConfirmDeleteAsync">Удалить</button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop fade show"></div>
+}
+
+@code {
+    [Inject]
+    private IArtistService ArtistService { get; set; } = default!;
+
+    [Inject]
+    private ToastService ToastService { get; set; } = default!;
+
+    [Inject]
+    private ILogger<Artists> Logger { get; set; } = default!;
+
+    private List<Artist> artists = new();
+    private bool loading = true;
+    private string? loadError;
+
+    private bool showFormModal;
+    private bool isNew;
+    private Artist editingArtist = new();
+    private string? formError;
+
+    private bool showDeleteModal;
+    private Artist? artistToDelete;
+    private string? deleteError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadArtistsAsync();
+    }
+
+    private async Task LoadArtistsAsync()
+    {
+        loading = true;
+        loadError = null;
+
+        try
+        {
+            artists = await ArtistService.GetAllAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось загрузить список исполнителей.");
+            loadError = "Не удалось загрузить список исполнителей.";
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void OpenAddModal()
+    {
+        isNew = true;
+        editingArtist = new Artist();
+        formError = null;
+        showFormModal = true;
+    }
+
+    private void OpenEditModal(Artist artist)
+    {
+        isNew = false;
+        editingArtist = Clone(artist);
+        formError = null;
+        showFormModal = true;
+    }
+
+    private void CloseFormModal()
+    {
+        showFormModal = false;
+        formError = null;
+    }
+
+    private async Task SaveArtistAsync(Artist artist)
+    {
+        try
+        {
+            if (isNew)
+            {
+                await ArtistService.AddAsync(artist);
+            }
+            else
+            {
+                await ArtistService.UpdateAsync(artist);
+            }
+
+            formError = null;
+            showFormModal = false;
+            ToastService.ShowSuccess(isNew ? "Исполнитель добавлен." : "Исполнитель сохранён.");
+            await LoadArtistsAsync();
+        }
+        catch (InvalidOperationException ex)
+        {
+            formError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось сохранить исполнителя.");
+            formError = "Не удалось сохранить исполнителя.";
+        }
+    }
+
+    private void OpenDeleteModal(Artist artist)
+    {
+        artistToDelete = artist;
+        deleteError = null;
+        showDeleteModal = true;
+    }
+
+    private void CloseDeleteModal()
+    {
+        showDeleteModal = false;
+        artistToDelete = null;
+        deleteError = null;
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (artistToDelete is null)
+        {
+            return;
+        }
+
+        // Повторная проверка по актуальным данным: у исполнителя не должно быть треков.
+        var current = await ArtistService.GetByIdAsync(artistToDelete.Id);
+        if (current is not null && current.Tracks is { Count: > 0 })
+        {
+            deleteError = $"Нельзя удалить исполнителя «{current.Name}»: у него есть треки ({current.Tracks.Count} шт.).";
+            return;
+        }
+
+        try
+        {
+            await ArtistService.DeleteAsync(artistToDelete.Id);
+        }
+        catch (DbUpdateException ex)
+        {
+            Logger.LogWarning(ex, "Не удалось удалить исполнителя {Id}: остались связанные треки.", artistToDelete.Id);
+            deleteError = "Не удалось удалить исполнителя: у него остались связанные треки.";
+            return;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось удалить исполнителя с id {Id}.", artistToDelete.Id);
+            deleteError = "Не удалось удалить исполнителя.";
+            return;
+        }
+
+        deleteError = null;
+        showDeleteModal = false;
+        artistToDelete = null;
+        ToastService.ShowSuccess("Исполнитель удалён.");
+        await LoadArtistsAsync();
+    }
+
+    private static Artist Clone(Artist source) => new()
+    {
+        Id = source.Id,
+        Name = source.Name,
+        Country = source.Country,
+        Description = source.Description,
+    };
+}

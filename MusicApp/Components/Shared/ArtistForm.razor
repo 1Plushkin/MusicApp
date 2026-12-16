@@ -1,0 +1,59 @@
+@using MusicApp.Models
+
+@* Форма добавления/редактирования исполнителя.
+   Использует EditForm + DataAnnotationsValidator: валидация выполняется
+   по атрибутам модели Artist (Name — обязательное, не длиннее 100 символов). *@
+
+<EditForm Model="Artist" OnValidSubmit="HandleValidSubmit">
+    <DataAnnotationsValidator />
+
+    <div class="mb-3">
+        <label for="artist-name" class="form-label">Имя</label>
+        <InputText id="artist-name" class="form-control" placeholder="Имя исполнителя" @bind-Value="Artist.Name" />
+        <ValidationMessage For="() => Artist.Name" class="text-danger" />
+    </div>
+
+    <div class="mb-3">
+        <label for="artist-country" class="form-label">Страна</label>
+        <InputText id="artist-country" class="form-control" placeholder="Страна (необязательно)" @bind-Value="Artist.Country" />
+    </div>
+
+    <div class="mb-3">
+        <label for="artist-description" class="form-label">Описание</label>
+        <InputTextArea id="artist-description" class="form-control" rows="3" placeholder="Описание (необязательно)" @bind-Value="Artist.Description" />
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Error))
+    {
+        <div class="alert alert-danger" role="alert">@Error</div>
+    }
+
+    <div class="d-flex justify-content-end gap-2">
+        <button type="button" class="btn btn-secondary" @onclick="HandleCancel">Отмена</button>
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+    </div>
+</EditForm>
+
+@code {
+    [Parameter, EditorRequired]
+    public Artist Artist { get; set; } = new();
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    [Parameter]
+    public EventCallback<Artist> OnSubmit { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private async Task HandleValidSubmit()
+    {
+        await OnSubmit.InvokeAsync(Artist);
+    }
+
+    private async Task HandleCancel()
+    {
+        await OnCancel.InvokeAsync();
+    }
+}

@@ -1,0 +1,655 @@
+@page "/playlists/{Id:int}"
+@rendermode InteractiveServer
+@implements IDisposable
+@using MusicApp.Models
+@using MusicApp.Services
+
+<PageTitle>@(playlist is null ? "Плейлист" : playlist.Name)</PageTitle>
+
+<div class="mb-3">
+    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="GoBack">
+        <i class="bi bi-arrow-left" aria-hidden="true"></i> К плейлистам
+    </button>
+</div>
+
+@if (loading)
+{
+    <LoadingIndicator />
+}
+else if (loadError is not null)
+{
+    <div class="alert alert-danger" role="alert">@loadError</div>
+}
+else if (playlist is null)
+{
+    <div class="alert alert-warning" role="alert">Плейлист не найден.</div>
+}
+else
+{
+    <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
+        <div>
+            <h1>@playlist.Name</h1>
+            @if (!string.IsNullOrWhiteSpace(playlist.Description))
+            {
+                <p class="text-muted">@playlist.Description</p>
+            }
+            <p class="text-muted mb-0">
+                <span class="badge rounded-pill text-bg-secondary">@tracks.Count тр.</span>
+                <span class="ms-2">Общая длительность: @FormatDuration(TotalDuration)</span>
+            </p>
+        </div>
+        <div class="d-flex gap-2">
+            <button type="button" class="btn btn-success" @onclick="PlayAllAsync" disabled="@(!HasPlayableTracks)">
+                <i class="bi bi-play-fill" aria-hidden="true"></i> Воспроизвести
+            </button>
+            <button type="button" class="btn btn-primary" @onclick="OpenAddTracksModalAsync">
+                <i class="bi bi-plus-lg" aria-hidden="true"></i> Добавить треки
+            </button>
+            <button type="button" class="btn btn-outline-primary" @onclick="OpenRenameModal">Переименовать</button>
+            <button type="button" class="btn btn-outline-danger" @onclick="OpenDeleteModal">Удалить</button>
+        </div>
+    </div>
+
+    @if (tracks.Count == 0)
+    {
+        <EmptyState Message="Плейлист пуст. Нажмите «Добавить треки», чтобы наполнить его." />
+    }
+    else
+    {
+        <p class="text-muted small">Используйте кнопки ↑/↓ или перетащите строку, чтобы изменить порядок треков.</p>
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead>
+                    <tr>
+                        <th style="width:3rem">#</th>
+                        <th>Название</th>
+                        <th>Исполнитель</th>
+                        <th>Альбом</th>
+                        <th class="text-end">Длительность</th>
+                        <th class="text-end" style="width:12rem">Действия</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (var i = 0; i < tracks.Count; i++)
+                    {
+                        var entry = tracks[i];
+                        var index = i;
+                        var track = entry.Track;
+
+                        <tr draggable="true"
+                            class="drag-row @(draggingIndex == index ? "drag-row--dragging" : null)"
+                            @ondragstart="() => OnDragStart(index)"
+                            @ondragover:preventDefault="true"
+                            @ondrop="() => OnDropAsync(index)"
+                            @ondrop:preventDefault="true"
+                            @ondragend="OnDragEnd">
+                            <td><span class="text-muted">@(index + 1)</span></td>
+                            <td>@(track?.Title ?? "—")</td>
+                            <td>@(track?.Artist?.Name ?? "—")</td>
+                            <td>@(track?.Album ?? "—")</td>
+                            <td class="text-end">@(track is null ? "—" : FormatDuration(track.Duration))</td>
+                            <td class="text-end">
+                                <button type="button" class="btn btn-sm btn-outline-success me-1" title="Воспроизвести"
+                                        @onclick="() => PlayFromAsync(index)" disabled="@(!CanPlay(track))">
+                                    <i class="bi bi-play-fill" aria-hidden="true"></i>
+                                </button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary me-1" title="Переместить вверх"
+                                        @onclick="() => MoveUpAsync(index)" disabled="@(index == 0)">↑</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary me-1" title="Переместить вниз"
+                                        @onclick="() => MoveDownAsync(index)" disabled="@(index == tracks.Count - 1)">↓</button>
+                                <button type="button" class="btn btn-sm btn-outline-danger" title="Удалить из плейлиста"
+                                        @onclick="() => RemoveTrackAsync(entry)">
+                                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+@* Модальное окно переименования плейлиста. *@
+@if (showRenameModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Переименовать плейлист</h5>
+                    <button type="button" class="btn-close" aria-label="Закрыть" @onclick="CloseRenameModal"></button>
+                </div>
+                <div class="modal-body">
+                    <PlaylistForm Playlist="editingPlaylist" Error="@formError" OnSubmit="SavePlaylistAsync" OnCancel="CloseRenameModal" />
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop fade show"></div>
+}
+
+@* Модальное окно подтверждения удаления. *@
+@if (showDeleteModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Удаление плейлиста</h5>
+                    <button type="button" class="btn-close" aria-label="Закрыть" @onclick="CloseDeleteModal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="mb-0">Вы действительно хотите удалить плейлист «@playlist?.Name»? Сами треки при этом не удаляются.</p>
+
+                    @if (!string.IsNullOrWhiteSpace(deleteError))
+                    {
+                        <div class="alert alert-danger mt-3 mb-0" role="alert">@deleteError</div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="CloseDeleteModal">Отмена</button>
+                    <button type="button" class="btn btn-danger" @onclick="ConfirmDeleteAsync">Удалить</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop fade show"></div>
+}
+
+@* Модальное окно добавления треков с поиском. *@
+@if (showAddTracksModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Добавить треки</h5>
+                    <button type="button" class="btn-close" aria-label="Закрыть" @onclick="CloseAddTracksModal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="input-group mb-3">
+                        <span class="input-group-text"><i class="bi bi-search" aria-hidden="true"></i></span>
+                        <input type="search" class="form-control" placeholder="Поиск по названию, исполнителю или альбому"
+                               aria-label="Поиск треков" value="@trackSearch" @oninput="OnTrackSearchInputAsync" />
+                    </div>
+
+                    @if (searching)
+                    {
+                        <LoadingIndicator Text="Поиск..." />
+                    }
+                    else if (!string.IsNullOrWhiteSpace(searchError))
+                    {
+                        <div class="alert alert-danger" role="alert">@searchError</div>
+                    }
+                    else if (searchResults.Count == 0)
+                    {
+                        <EmptyState Message="Ничего не найдено." />
+                    }
+                    else
+                    {
+                        <div class="list-group">
+                            @foreach (var track in searchResults)
+                            {
+                                var already = existingTrackIds.Contains(track.Id);
+
+                                <div class="list-group-item d-flex justify-content-between align-items-center gap-2">
+                                    <div class="me-2">
+                                        <div>@track.Title</div>
+                                        <div class="text-muted small">
+                                            @(track.Artist?.Name ?? "—") · @(track.Album ?? "—") · @FormatDuration(track.Duration)
+                                        </div>
+                                    </div>
+                                    @if (already)
+                                    {
+                                        <span class="badge text-bg-secondary text-nowrap">В плейлисте</span>
+                                    }
+                                    else
+                                    {
+                                        <button type="button" class="btn btn-sm btn-success text-nowrap" @onclick="() => AddTrackAsync(track)">
+                                            <i class="bi bi-plus-lg" aria-hidden="true"></i> Добавить
+                                        </button>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        @if (searchLoaded < searchTotal)
+                        {
+                            <button type="button" class="btn btn-outline-secondary mt-2" @onclick="LoadMoreAsync">Показать ещё</button>
+                        }
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(addTrackError))
+                    {
+                        <div class="alert alert-danger mt-3 mb-0" role="alert">@addTrackError</div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="CloseAddTracksModal">Готово</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop fade show"></div>
+}
+
+@code {
+    private const int SearchPageSize = 30;
+
+    [Parameter]
+    public int Id { get; set; }
+
+    [Inject]
+    private IPlaylistService PlaylistService { get; set; } = default!;
+
+    [Inject]
+    private ITrackService TrackService { get; set; } = default!;
+
+    [Inject]
+    private PlayerState PlayerState { get; set; } = default!;
+
+    [Inject]
+    private NavigationManager Navigation { get; set; } = default!;
+
+    [Inject]
+    private ToastService ToastService { get; set; } = default!;
+
+    [Inject]
+    private ILogger<PlaylistDetails> Logger { get; set; } = default!;
+
+    private Playlist? playlist;
+    private List<PlaylistTrack> tracks = new();
+    private bool loading = true;
+    private string? loadError;
+
+    private bool showRenameModal;
+    private Playlist editingPlaylist = new();
+    private string? formError;
+
+    private bool showDeleteModal;
+    private string? deleteError;
+
+    private bool showAddTracksModal;
+    private string trackSearch = string.Empty;
+    private List<Track> searchResults = new();
+    private int searchLoaded;
+    private int searchTotal;
+    private int searchPage = 1;
+    private bool searching;
+    private string? searchError;
+    private string? addTrackError;
+    private HashSet<int> existingTrackIds = new();
+
+    private int? draggingIndex;
+
+    private CancellationTokenSource? _searchCts;
+    private int _searchGeneration;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await LoadPlaylistAsync();
+    }
+
+    private async Task LoadPlaylistAsync()
+    {
+        loading = true;
+        loadError = null;
+
+        try
+        {
+            playlist = await PlaylistService.GetWithTracksAsync(Id);
+            ApplyPlaylist();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось загрузить плейлист с id {Id}.", Id);
+            loadError = "Не удалось загрузить плейлист.";
+            playlist = null;
+            tracks = new();
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void ApplyPlaylist()
+    {
+        tracks = playlist?.PlaylistTracks?.OrderBy(pt => pt.Order).ToList() ?? new();
+    }
+
+    private async Task RefreshPlaylistAsync()
+    {
+        try
+        {
+            playlist = await PlaylistService.GetWithTracksAsync(Id);
+            ApplyPlaylist();
+        }
+        catch (Exception ex)
+        {
+            // При ошибке обновления оставляем текущее состояние.
+            Logger.LogWarning(ex, "Не удалось перечитать плейлист с id {Id}.", Id);
+        }
+    }
+
+    private TimeSpan TotalDuration => tracks.Aggregate(
+        TimeSpan.Zero,
+        (sum, entry) => sum + (entry.Track?.Duration ?? TimeSpan.Zero));
+
+    private void GoBack() => Navigation.NavigateTo("/playlists");
+
+    private List<Track> QueueTracks => tracks.Select(t => t.Track!).ToList();
+
+    private bool HasPlayableTracks => tracks.Any(t => CanPlay(t.Track));
+
+    private async Task PlayAllAsync()
+    {
+        await PlayerState.PlayQueueAsync(QueueTracks, 0);
+    }
+
+    private async Task PlayFromAsync(int index)
+    {
+        await PlayerState.PlayQueueAsync(QueueTracks, index);
+    }
+
+    private static bool CanPlay(Track? track) =>
+        track is not null && !string.IsNullOrWhiteSpace(track.AudioUrl);
+
+    private void OpenRenameModal()
+    {
+        editingPlaylist = playlist is null ? new Playlist() : Clone(playlist);
+        formError = null;
+        showRenameModal = true;
+    }
+
+    private void CloseRenameModal()
+    {
+        showRenameModal = false;
+        formError = null;
+    }
+
+    private async Task SavePlaylistAsync(Playlist value)
+    {
+        try
+        {
+            await PlaylistService.UpdateAsync(value);
+
+            formError = null;
+            showRenameModal = false;
+            ToastService.ShowSuccess("Плейлист переименован.");
+            await RefreshPlaylistAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось переименовать плейлист.");
+            formError = "Не удалось переименовать плейлист.";
+        }
+    }
+
+    private void OpenDeleteModal()
+    {
+        deleteError = null;
+        showDeleteModal = true;
+    }
+
+    private void CloseDeleteModal()
+    {
+        showDeleteModal = false;
+        deleteError = null;
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        try
+        {
+            await PlaylistService.DeleteAsync(Id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось удалить плейлист с id {Id}.", Id);
+            deleteError = "Не удалось удалить плейлист.";
+            return;
+        }
+
+        showDeleteModal = false;
+        ToastService.ShowSuccess("Плейлист удалён.");
+        Navigation.NavigateTo("/playlists");
+    }
+
+    // --- Добавление треков через модальное окно с поиском ---
+
+    private async Task OpenAddTracksModalAsync()
+    {
+        showAddTracksModal = true;
+        trackSearch = string.Empty;
+        searchError = null;
+        addTrackError = null;
+        existingTrackIds = new HashSet<int>(tracks.Select(t => t.TrackId));
+
+        await LoadSearchResultsAsync(reset: true, CancellationToken.None);
+    }
+
+    private void CloseAddTracksModal()
+    {
+        showAddTracksModal = false;
+        trackSearch = string.Empty;
+        searchResults = new();
+        searchError = null;
+        addTrackError = null;
+    }
+
+    private async Task OnTrackSearchInputAsync(ChangeEventArgs e)
+    {
+        trackSearch = e.Value?.ToString() ?? string.Empty;
+
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _searchCts = new CancellationTokenSource();
+        var token = _searchCts.Token;
+
+        try
+        {
+            await Task.Delay(300, token);
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+
+        await LoadSearchResultsAsync(reset: true, token);
+    }
+
+    private async Task LoadMoreAsync()
+    {
+        await LoadSearchResultsAsync(reset: false, CancellationToken.None);
+    }
+
+    private async Task LoadSearchResultsAsync(bool reset, CancellationToken token)
+    {
+        var generation = ++_searchGeneration;
+
+        if (reset)
+        {
+            searchPage = 1;
+            searchLoaded = 0;
+            searchTotal = 0;
+            searchResults = new();
+        }
+
+        searching = true;
+        searchError = null;
+
+        try
+        {
+            var term = string.IsNullOrWhiteSpace(trackSearch) ? null : trackSearch.Trim();
+
+            searchTotal = await TrackService.GetCountAsync(search: term);
+            var result = await TrackService.GetAllAsync(
+                search: term,
+                sortBy: TrackSortBy.Title,
+                descending: false,
+                page: searchPage,
+                pageSize: SearchPageSize);
+
+            token.ThrowIfCancellationRequested();
+
+            if (reset)
+            {
+                searchResults = result;
+            }
+            else
+            {
+                searchResults.AddRange(result);
+            }
+
+            searchLoaded = searchResults.Count;
+            searchPage++;
+        }
+        catch (OperationCanceledException)
+        {
+            // Поиск отменён новым вводом пользователя.
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось выполнить поиск треков.");
+            if (generation == _searchGeneration)
+            {
+                searchError = "Не удалось выполнить поиск.";
+            }
+        }
+        finally
+        {
+            if (generation == _searchGeneration)
+            {
+                searching = false;
+            }
+        }
+    }
+
+    private async Task AddTrackAsync(Track track)
+    {
+        addTrackError = null;
+
+        try
+        {
+            await PlaylistService.AddTrackAsync(Id, track.Id);
+            existingTrackIds.Add(track.Id);
+            ToastService.ShowSuccess($"Трек «{track.Title}» добавлен в плейлист.");
+            await RefreshPlaylistAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось добавить трек {TrackId} в плейлист {PlaylistId}.", track.Id, Id);
+            addTrackError = $"Не удалось добавить трек «{track.Title}».";
+        }
+    }
+
+    private async Task RemoveTrackAsync(PlaylistTrack entry)
+    {
+        try
+        {
+            await PlaylistService.RemoveTrackAsync(Id, entry.TrackId);
+            ToastService.ShowSuccess($"Трек «{entry.Track?.Title ?? "—"}» удалён из плейлиста.");
+        }
+        catch (Exception ex)
+        {
+            // При ошибке ниже всё равно перечитаем актуальное состояние.
+            Logger.LogError(ex, "Не удалось удалить трек {TrackId} из плейлиста {PlaylistId}.", entry.TrackId, Id);
+            ToastService.ShowError("Не удалось удалить трек из плейлиста.");
+        }
+
+        await RefreshPlaylistAsync();
+    }
+
+    // --- Изменение порядка треков ---
+
+    private async Task MoveUpAsync(int index)
+    {
+        if (index <= 0 || index >= tracks.Count)
+        {
+            return;
+        }
+
+        (tracks[index - 1], tracks[index]) = (tracks[index], tracks[index - 1]);
+        await PersistOrderAsync();
+    }
+
+    private async Task MoveDownAsync(int index)
+    {
+        if (index < 0 || index >= tracks.Count - 1)
+        {
+            return;
+        }
+
+        (tracks[index + 1], tracks[index]) = (tracks[index], tracks[index + 1]);
+        await PersistOrderAsync();
+    }
+
+    private async Task PersistOrderAsync()
+    {
+        try
+        {
+            await PlaylistService.ReorderAsync(Id, tracks.Select(t => t.TrackId).ToList());
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось сохранить порядок треков плейлиста {PlaylistId}.", Id);
+            await RefreshPlaylistAsync();
+        }
+    }
+
+    private void OnDragStart(int index)
+    {
+        draggingIndex = index;
+    }
+
+    private async Task OnDropAsync(int targetIndex)
+    {
+        if (draggingIndex is null || draggingIndex.Value == targetIndex)
+        {
+            return;
+        }
+
+        var from = draggingIndex.Value;
+        var item = tracks[from];
+        tracks.RemoveAt(from);
+
+        // Вставляем перед целевой строкой (с учётом сдвига индекса после удаления).
+        var insertAt = from < targetIndex ? targetIndex - 1 : targetIndex;
+        tracks.Insert(insertAt, item);
+
+        draggingIndex = null;
+        await PersistOrderAsync();
+    }
+
+    private void OnDragEnd()
+    {
+        draggingIndex = null;
+    }
+
+    private static string FormatDuration(TimeSpan duration)
+    {
+        if (duration.TotalHours >= 1)
+        {
+            return $"{(int)duration.TotalHours}:{duration.Minutes:D2}:{duration.Seconds:D2}";
+        }
+
+        return $"{(int)duration.TotalMinutes}:{duration.Seconds:D2}";
+    }
+
+    private static Playlist Clone(Playlist source) => new()
+    {
+        Id = source.Id,
+        Name = source.Name,
+        Description = source.Description,
+        CreatedAt = source.CreatedAt,
+    };
+
+    public void Dispose()
+    {
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+    }
+}

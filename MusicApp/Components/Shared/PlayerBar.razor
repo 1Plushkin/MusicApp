@@ -1,0 +1,152 @@
+@rendermode InteractiveServer
+@implements IDisposable
+@using System.Globalization
+@using MusicApp.Services
+
+@* Нижняя панель плеера. Управляет воспроизведением через PlayerState,
+   который общается с HTML5 <audio> посредством JS Interop. *@
+
+<div class="player-bar">
+    <div class="player-bar__track">
+        @if (PlayerState.CurrentTrack is null)
+        {
+            <span class="player-bar__placeholder">Ничего не воспроизводится</span>
+        }
+        else
+        {
+            <span class="player-bar__title">@PlayerState.CurrentTrack.Title</span>
+            <span class="player-bar__artist">@(PlayerState.CurrentTrack.Artist?.Name ?? "—")</span>
+        }
+    </div>
+
+    <div class="player-bar__controls">
+        <button type="button" class="player-bar__button" title="Предыдущий трек"
+                @onclick="PreviousAsync" disabled="@(!PlayerState.HasPrevious)">
+            <i class="bi bi-skip-start-fill" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="player-bar__button player-bar__button--primary"
+                title="@(PlayerState.IsPlaying ? "Пауза" : "Воспроизвести")"
+                @onclick="TogglePlayPauseAsync" disabled="@(PlayerState.CurrentTrack is null)">
+            <i class="bi @(PlayerState.IsPlaying ? "bi-pause-fill" : "bi-play-fill")" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="player-bar__button" title="Следующий трек"
+                @onclick="NextAsync" disabled="@(!PlayerState.HasNext)">
+            <i class="bi bi-skip-end-fill" aria-hidden="true"></i>
+        </button>
+    </div>
+
+    <div class="player-bar__progress">
+        <span class="player-bar__time">@FormatTime(DisplayTime)</span>
+        <input type="range" class="form-range player-bar__slider" min="0" max="@FormatNumber(MaxSeconds)" step="1"
+               value="@FormatNumber(SliderSeconds)"
+               disabled="@(PlayerState.CurrentTrack is null)"
+               aria-label="Позиция воспроизведения"
+               @oninput="OnSeekInput"
+               @onchange="OnSeekChange" />
+        <span class="player-bar__time">@FormatTime(PlayerState.Duration)</span>
+    </div>
+
+    <div class="player-bar__volume">
+        <i class="bi @VolumeIcon" aria-hidden="true"></i>
+        <input type="range" class="form-range player-bar__slider player-bar__slider--volume"
+               min="0" max="1" step="0.01"
+               value="@FormatNumber(PlayerState.Volume)"
+               aria-label="Громкость"
+               @oninput="OnVolumeInput" />
+    </div>
+</div>
+
+@code {
+    [Inject]
+    private PlayerState PlayerState { get; set; } = default!;
+
+    private bool _isSeeking;
+    private double _seekSeconds;
+
+    private double MaxSeconds => PlayerState.Duration.TotalSeconds > 0
+        ? PlayerState.Duration.TotalSeconds
+        : 1;
+
+    private double CurrentSeconds => PlayerState.CurrentTime.TotalSeconds;
+
+    private double SliderSeconds => _isSeeking ? _seekSeconds : CurrentSeconds;
+
+    private TimeSpan DisplayTime => _isSeeking
+        ? TimeSpan.FromSeconds(_seekSeconds)
+        : PlayerState.CurrentTime;
+
+    private string VolumeIcon => PlayerState.Volume <= 0
+        ? "bi-volume-mute-fill"
+        : PlayerState.Volume < 0.5
+            ? "bi-volume-down-fill"
+            : "bi-volume-up-fill";
+
+    protected override void OnInitialized()
+    {
+        PlayerState.OnChange += HandleStateChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await PlayerState.InitializeAsync();
+        }
+    }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    private Task TogglePlayPauseAsync() => PlayerState.TogglePlayPauseAsync();
+
+    private Task NextAsync() => PlayerState.NextAsync();
+
+    private Task PreviousAsync() => PlayerState.PreviousAsync();
+
+    private void OnSeekInput(ChangeEventArgs e)
+    {
+        if (TryParseInvariant(e.Value?.ToString(), out var seconds))
+        {
+            _isSeeking = true;
+            _seekSeconds = Math.Max(0, seconds);
+        }
+    }
+
+    private async Task OnSeekChange(ChangeEventArgs e)
+    {
+        _isSeeking = false;
+
+        if (TryParseInvariant(e.Value?.ToString(), out var seconds))
+        {
+            await PlayerState.SeekAsync(TimeSpan.FromSeconds(seconds));
+        }
+    }
+
+    private async Task OnVolumeInput(ChangeEventArgs e)
+    {
+        if (TryParseInvariant(e.Value?.ToString(), out var volume))
+        {
+            await PlayerState.SetVolumeAsync(volume);
+        }
+    }
+
+    private static string FormatNumber(double value) =>
+        value.ToString(CultureInfo.InvariantCulture);
+
+    private static bool TryParseInvariant(string? text, out double value) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+
+    private static string FormatTime(TimeSpan time)
+    {
+        if (time.TotalHours >= 1)
+        {
+            return $"{(int)time.TotalHours}:{time.Minutes:D2}:{time.Seconds:D2}";
+        }
+
+        return $"{(int)time.TotalMinutes}:{time.Seconds:D2}";
+    }
+
+    public void Dispose()
+    {
+        PlayerState.OnChange -= HandleStateChanged;
+    }
+}

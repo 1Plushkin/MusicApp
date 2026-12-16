@@ -1,0 +1,54 @@
+@using MusicApp.Models
+
+@* Форма создания/переименования плейлиста.
+   Использует EditForm + DataAnnotationsValidator: валидация выполняется
+   по атрибутам модели Playlist (Name — обязательное). *@
+
+<EditForm Model="Playlist" OnValidSubmit="HandleValidSubmit">
+    <DataAnnotationsValidator />
+
+    <div class="mb-3">
+        <label for="playlist-name" class="form-label">Название</label>
+        <InputText id="playlist-name" class="form-control" placeholder="Название плейлиста" @bind-Value="Playlist.Name" />
+        <ValidationMessage For="() => Playlist.Name" class="text-danger" />
+    </div>
+
+    <div class="mb-3">
+        <label for="playlist-description" class="form-label">Описание</label>
+        <InputTextArea id="playlist-description" class="form-control" rows="3" placeholder="Описание (необязательно)" @bind-Value="Playlist.Description" />
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Error))
+    {
+        <div class="alert alert-danger" role="alert">@Error</div>
+    }
+
+    <div class="d-flex justify-content-end gap-2">
+        <button type="button" class="btn btn-secondary" @onclick="HandleCancel">Отмена</button>
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+    </div>
+</EditForm>
+
+@code {
+    [Parameter, EditorRequired]
+    public Playlist Playlist { get; set; } = new();
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    [Parameter]
+    public EventCallback<Playlist> OnSubmit { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    private async Task HandleValidSubmit()
+    {
+        await OnSubmit.InvokeAsync(Playlist);
+    }
+
+    private async Task HandleCancel()
+    {
+        await OnCancel.InvokeAsync();
+    }
+}

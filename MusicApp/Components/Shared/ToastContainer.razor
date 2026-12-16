@@ -1,0 +1,67 @@
+@rendermode InteractiveServer
+@implements IDisposable
+@using MusicApp.Services
+
+@* Контейнер toast-уведомлений (успех/ошибка/инфо).
+   Подписывается на ToastService и автоматически скрывает уведомления
+   по истечении времени жизни. Таймер корректно освобождается в Dispose. *@
+
+<div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 2000" aria-live="polite" aria-atomic="false">
+    @foreach (var toast in ToastService.Toasts)
+    {
+        <div class="toast show align-items-center border-0 mb-2 @CssClass(toast.Type)" role="alert" aria-live="assertive" aria-atomic="true">
+            <div class="d-flex">
+                <div class="toast-body">
+                    @toast.Message
+                </div>
+                <button type="button" class="btn-close btn-close-white me-2 m-auto" aria-label="Закрыть" @onclick="() => ToastService.Dismiss(toast.Id)"></button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly TimeSpan AutoHideAfter = TimeSpan.FromSeconds(4);
+
+    private static readonly TimeSpan TimerInterval = TimeSpan.FromSeconds(1);
+
+    [Inject]
+    private ToastService ToastService { get; set; } = default!;
+
+    private Timer? _timer;
+
+    protected override void OnInitialized()
+    {
+        ToastService.OnChange += HandleChange;
+        _timer = new Timer(OnTimerTick, null, TimerInterval, TimerInterval);
+    }
+
+    private void OnTimerTick(object? state)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var expired = ToastService.Toasts
+            .Where(t => now - t.CreatedAt > AutoHideAfter)
+            .Select(t => t.Id)
+            .ToList();
+
+        foreach (var id in expired)
+        {
+            ToastService.Dismiss(id);
+        }
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+
+    private static string CssClass(ToastType type) => type switch
+    {
+        ToastType.Success => "text-bg-success",
+        ToastType.Error => "text-bg-danger",
+        _ => "text-bg-secondary",
+    };
+
+    public void Dispose()
+    {
+        _timer?.Dispose();
+        ToastService.OnChange -= HandleChange;
+    }
+}

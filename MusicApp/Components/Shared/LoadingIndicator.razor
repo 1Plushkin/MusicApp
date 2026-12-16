@@ -1,0 +1,11 @@
+@* Универсальный индикатор загрузки со спиннером. *@
+
+<div class="d-flex align-items-center gap-2 text-muted" role="status" aria-live="polite">
+    <div class="spinner-border spinner-border-sm" aria-hidden="true"></div>
+    <span>@(string.IsNullOrWhiteSpace(Text) ? "Загрузка..." : Text)</span>
+</div>
+
+@code {
+    [Parameter]
+    public string? Text { get; set; }
+}

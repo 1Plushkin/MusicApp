@@ -1,0 +1,305 @@
+@using MusicApp.Models
+@using MusicApp.Services
+
+@* Форма добавления/редактирования трека.
+   Использует EditForm + DataAnnotationsValidator: валидация выполняется по
+   атрибутам модели Track (Title — обязательное, Year — в диапазоне,
+   ArtistId — должен указывать на существующего исполнителя).
+   Длительность вводится минутами и секундами и проверяется вручную. *@
+
+<EditForm Model="Track" OnValidSubmit="HandleValidSubmit">
+    <DataAnnotationsValidator />
+
+    <div class="mb-3">
+        <label for="track-title" class="form-label">Название</label>
+        <InputText id="track-title" class="form-control" placeholder="Название трека" @bind-Value="Track.Title" />
+        <ValidationMessage For="() => Track.Title" class="text-danger" />
+    </div>
+
+    <div class="mb-3">
+        <label for="track-artist" class="form-label">Исполнитель</label>
+        <div class="d-flex gap-2">
+            <InputSelect id="track-artist" class="form-select" @bind-Value="Track.ArtistId">
+                <option value="0">— Выберите исполнителя —</option>
+                @foreach (var artist in Artists)
+                {
+                    <option value="@artist.Id">@artist.Name</option>
+                }
+            </InputSelect>
+            <button type="button" class="btn btn-outline-secondary text-nowrap" @onclick="ToggleNewArtist">
+                <i class="bi bi-plus-lg" aria-hidden="true"></i> Новый
+            </button>
+        </div>
+        <ValidationMessage For="() => Track.ArtistId" class="text-danger" />
+
+        @if (showNewArtist)
+        {
+            <div class="input-group mt-2">
+                <input @bind="newArtistName" @bind:event="oninput" class="form-control" placeholder="Имя нового исполнителя" @onkeydown="HandleNewArtistKeyDown" />
+                <button type="button" class="btn btn-success" @onclick="CreateArtistAsync" disabled="@(creatingArtist || string.IsNullOrWhiteSpace(newArtistName))">Создать</button>
+                <button type="button" class="btn btn-outline-secondary" @onclick="CancelNewArtist">Отмена</button>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(newArtistError))
+            {
+                <div class="text-danger mt-1">@newArtistError</div>
+            }
+        }
+    </div>
+
+    <div class="row">
+        <div class="col-md-6 mb-3">
+            <label for="track-album" class="form-label">Альбом</label>
+            <InputText id="track-album" class="form-control" placeholder="Альбом (необязательно)" @bind-Value="Track.Album" />
+        </div>
+        <div class="col-md-6 mb-3">
+            <label for="track-genre" class="form-label">Жанр</label>
+            <InputText id="track-genre" class="form-control" placeholder="Жанр (необязательно)" @bind-Value="Track.Genre" />
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-md-4 mb-3">
+            <label for="track-year" class="form-label">Год</label>
+            <InputNumber id="track-year" class="form-control" @bind-Value="Track.Year" />
+            <ValidationMessage For="() => Track.Year" class="text-danger" />
+        </div>
+        <div class="col-md-8 mb-3">
+            <label class="form-label">Длительность</label>
+            <div class="d-flex gap-2 align-items-center">
+                <InputNumber class="form-control" placeholder="Мин" min="0" @bind-Value="durationMinutes" />
+                <span class="text-muted">:</span>
+                <InputNumber class="form-control" placeholder="Сек" min="0" max="59" @bind-Value="durationSeconds" />
+            </div>
+            @if (!string.IsNullOrWhiteSpace(durationError))
+            {
+                <div class="text-danger mt-1">@durationError</div>
+            }
+        </div>
+    </div>
+
+    <div class="mb-3">
+        <label class="form-label">Аудиофайл</label>
+        <div>
+            <InputFile OnChange="UploadAudioAsync" accept=".mp3,.wav,.ogg" />
+            <div class="form-text">MP3, WAV или OGG, до 20 МБ.</div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(Track.AudioUrl))
+        {
+            <div class="form-text mt-1">Текущий файл: @Track.AudioUrl</div>
+        }
+
+        @if (uploading)
+        {
+            <div class="text-muted mt-1">Загрузка файла...</div>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(uploadError))
+        {
+            <div class="text-danger mt-1">@uploadError</div>
+        }
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Error))
+    {
+        <div class="alert alert-danger" role="alert">@Error</div>
+    }
+
+    <div class="d-flex justify-content-end gap-2">
+        <button type="button" class="btn btn-secondary" @onclick="HandleCancel">Отмена</button>
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+    </div>
+</EditForm>
+
+@code {
+    [Inject]
+    private IArtistService ArtistService { get; set; } = default!;
+
+    [Inject]
+    private IAudioFileService AudioFileService { get; set; } = default!;
+
+    [Inject]
+    private ILogger<TrackForm> Logger { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public Track Track { get; set; } = new();
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<Artist> Artists { get; set; } = new List<Artist>();
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    [Parameter]
+    public EventCallback<Track> OnSubmit { get; set; }
+
+    [Parameter]
+    public EventCallback OnCancel { get; set; }
+
+    [Parameter]
+    public EventCallback<Artist> OnArtistAdded { get; set; }
+
+    private int? durationMinutes;
+    private int? durationSeconds;
+    private string? durationError;
+
+    private bool uploading;
+    private string? uploadError;
+
+    private bool showNewArtist;
+    private string newArtistName = string.Empty;
+    private string? newArtistError;
+    private bool creatingArtist;
+
+    protected override void OnInitialized()
+    {
+        // Для нового трека поля длительности оставляем пустыми.
+        if (Track.Id == 0)
+        {
+            durationMinutes = null;
+            durationSeconds = null;
+        }
+        else
+        {
+            durationMinutes = Track.Duration.Minutes;
+            durationSeconds = Track.Duration.Seconds;
+        }
+    }
+
+    private async Task HandleValidSubmit()
+    {
+        durationError = null;
+
+        var minutes = durationMinutes ?? 0;
+        var seconds = durationSeconds ?? 0;
+
+        if (seconds is < 0 or > 59)
+        {
+            durationError = "Секунды должны быть в диапазоне от 0 до 59.";
+            return;
+        }
+
+        if (minutes < 0)
+        {
+            durationError = "Минуты не могут быть отрицательными.";
+            return;
+        }
+
+        if (minutes == 0 && seconds == 0)
+        {
+            durationError = "Длительность должна быть больше нуля.";
+            return;
+        }
+
+        Track.Duration = new TimeSpan(0, minutes, seconds);
+        await OnSubmit.InvokeAsync(Track);
+    }
+
+    private async Task UploadAudioAsync(InputFileChangeEventArgs e)
+    {
+        uploadError = null;
+
+        if (e.FileCount == 0)
+        {
+            return;
+        }
+
+        var file = e.File;
+
+        uploading = true;
+        try
+        {
+            Track.AudioUrl = await AudioFileService.SaveAsync(file);
+        }
+        catch (InvalidOperationException ex)
+        {
+            uploadError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось загрузить аудиофайл «{FileName}».", file.Name);
+            uploadError = "Не удалось загрузить файл.";
+        }
+        finally
+        {
+            uploading = false;
+        }
+    }
+
+    private void ToggleNewArtist()
+    {
+        showNewArtist = !showNewArtist;
+        newArtistError = null;
+
+        if (showNewArtist)
+        {
+            newArtistName = string.Empty;
+        }
+    }
+
+    private void CancelNewArtist()
+    {
+        showNewArtist = false;
+        newArtistName = string.Empty;
+        newArtistError = null;
+    }
+
+    private async Task HandleNewArtistKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter")
+        {
+            await CreateArtistAsync();
+        }
+    }
+
+    private async Task CreateArtistAsync()
+    {
+        if (creatingArtist)
+        {
+            return;
+        }
+
+        newArtistError = null;
+        var name = newArtistName.Trim();
+
+        if (name.Length == 0)
+        {
+            newArtistError = "Введите имя исполнителя.";
+            return;
+        }
+
+        if (name.Length > 100)
+        {
+            newArtistError = "Имя исполнителя не может превышать 100 символов.";
+            return;
+        }
+
+        creatingArtist = true;
+        try
+        {
+            var artist = await ArtistService.AddAsync(new Artist { Name = name });
+            Track.ArtistId = artist.Id;
+            showNewArtist = false;
+            newArtistName = string.Empty;
+            await OnArtistAdded.InvokeAsync(artist);
+        }
+        catch (InvalidOperationException ex)
+        {
+            newArtistError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось создать исполнителя «{Name}».", name);
+            newArtistError = "Не удалось создать исполнителя.";
+        }
+        finally
+        {
+            creatingArtist = false;
+        }
+    }
+
+    private async Task HandleCancel()
+    {
+        await OnCancel.InvokeAsync();
+    }
+}

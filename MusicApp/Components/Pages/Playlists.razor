@@ -1,0 +1,271 @@
+@page "/playlists"
+@rendermode InteractiveServer
+@using MusicApp.Models
+@using MusicApp.Services
+
+<PageTitle>Плейлисты</PageTitle>
+
+<h1>Плейлисты</h1>
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <p class="text-muted mb-0">Список плейлистов. Нажмите на название, чтобы открыть содержимое.</p>
+    <button type="button" class="btn btn-primary" @onclick="OpenAddModal">
+        <i class="bi bi-plus-lg" aria-hidden="true"></i> Создать плейлист
+    </button>
+</div>
+
+@if (loading)
+{
+    <LoadingIndicator />
+}
+else if (loadError is not null)
+{
+    <div class="alert alert-danger" role="alert">@loadError</div>
+}
+else if (playlists.Count == 0)
+{
+    <EmptyState Message="Список плейлистов пуст. Нажмите «Создать плейлист», чтобы добавить первый." />
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-striped table-hover align-middle">
+            <thead>
+                <tr>
+                    <th>Название</th>
+                    <th>Описание</th>
+                    <th class="text-center">Треков</th>
+                    <th class="text-end">Длительность</th>
+                    <th class="text-end">Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var playlist in playlists)
+                {
+                    <tr>
+                        <td>
+                            <a href="/playlists/@playlist.Id" class="text-decoration-none" @onclick="() => OpenPlaylist(playlist.Id)" @onclick:preventDefault="true">@playlist.Name</a>
+                        </td>
+                        <td>@(string.IsNullOrWhiteSpace(playlist.Description) ? "—" : playlist.Description)</td>
+                        <td class="text-center">
+                            <span class="badge rounded-pill text-bg-secondary">@(playlist.PlaylistTracks?.Count ?? 0)</span>
+                        </td>
+                        <td class="text-end">@FormatDuration(playlist.GetTotalDuration())</td>
+                        <td class="text-end">
+                            <button type="button" class="btn btn-sm btn-outline-primary me-1" @onclick="() => OpenEditModal(playlist)">Переименовать</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => OpenDeleteModal(playlist)">Удалить</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@* Модальное окно создания/переименования плейлиста. *@
+@if (showFormModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(isNew ? "Создать плейлист" : "Переименовать плейлист")</h5>
+                    <button type="button" class="btn-close" aria-label="Закрыть" @onclick="CloseFormModal"></button>
+                </div>
+                <div class="modal-body">
+                    <PlaylistForm Playlist="editingPlaylist" Error="@formError" OnSubmit="SavePlaylistAsync" OnCancel="CloseFormModal" />
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop fade show"></div>
+}
+
+@* Модальное окно подтверждения удаления. *@
+@if (showDeleteModal)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Удаление плейлиста</h5>
+                    <button type="button" class="btn-close" aria-label="Закрыть" @onclick="CloseDeleteModal"></button>
+                </div>
+                <div class="modal-body">
+                    @if (playlistToDelete is not null)
+                    {
+                        <p class="mb-0">Вы действительно хотите удалить плейлист «@playlistToDelete.Name»? Сами треки при этом не удаляются.</p>
+
+                        @if (!string.IsNullOrWhiteSpace(deleteError))
+                        {
+                            <div class="alert alert-danger mt-3 mb-0" role="alert">@deleteError</div>
+                        }
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="CloseDeleteModal">Отмена</button>
+                    <button type="button" class="btn btn-danger" @onclick="ConfirmDeleteAsync">Удалить</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop fade show"></div>
+}
+
+@code {
+    [Inject]
+    private IPlaylistService PlaylistService { get; set; } = default!;
+
+    [Inject]
+    private NavigationManager Navigation { get; set; } = default!;
+
+    [Inject]
+    private ToastService ToastService { get; set; } = default!;
+
+    [Inject]
+    private ILogger<Playlists> Logger { get; set; } = default!;
+
+    private List<Playlist> playlists = new();
+    private bool loading = true;
+    private string? loadError;
+
+    private bool showFormModal;
+    private bool isNew;
+    private Playlist editingPlaylist = new();
+    private string? formError;
+
+    private bool showDeleteModal;
+    private Playlist? playlistToDelete;
+    private string? deleteError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadPlaylistsAsync();
+    }
+
+    private async Task LoadPlaylistsAsync()
+    {
+        loading = true;
+        loadError = null;
+
+        try
+        {
+            playlists = await PlaylistService.GetAllAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось загрузить список плейлистов.");
+            loadError = "Не удалось загрузить список плейлистов.";
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void OpenPlaylist(int id) => Navigation.NavigateTo($"/playlists/{id}");
+
+    private void OpenAddModal()
+    {
+        isNew = true;
+        editingPlaylist = new Playlist();
+        formError = null;
+        showFormModal = true;
+    }
+
+    private void OpenEditModal(Playlist playlist)
+    {
+        isNew = false;
+        editingPlaylist = Clone(playlist);
+        formError = null;
+        showFormModal = true;
+    }
+
+    private void CloseFormModal()
+    {
+        showFormModal = false;
+        formError = null;
+    }
+
+    private async Task SavePlaylistAsync(Playlist playlist)
+    {
+        try
+        {
+            if (isNew)
+            {
+                await PlaylistService.AddAsync(playlist);
+            }
+            else
+            {
+                await PlaylistService.UpdateAsync(playlist);
+            }
+
+            formError = null;
+            showFormModal = false;
+            ToastService.ShowSuccess(isNew ? "Плейлист создан." : "Плейлист переименован.");
+            await LoadPlaylistsAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось сохранить плейлист.");
+            formError = "Не удалось сохранить плейлист.";
+        }
+    }
+
+    private void OpenDeleteModal(Playlist playlist)
+    {
+        playlistToDelete = playlist;
+        deleteError = null;
+        showDeleteModal = true;
+    }
+
+    private void CloseDeleteModal()
+    {
+        showDeleteModal = false;
+        playlistToDelete = null;
+        deleteError = null;
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (playlistToDelete is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await PlaylistService.DeleteAsync(playlistToDelete.Id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Не удалось удалить плейлист с id {Id}.", playlistToDelete.Id);
+            deleteError = "Не удалось удалить плейлист.";
+            return;
+        }
+
+        deleteError = null;
+        showDeleteModal = false;
+        playlistToDelete = null;
+        ToastService.ShowSuccess("Плейлист удалён.");
+        await LoadPlaylistsAsync();
+    }
+
+    private static string FormatDuration(TimeSpan duration)
+    {
+        if (duration.TotalHours >= 1)
+        {
+            return $"{(int)duration.TotalHours}:{duration.Minutes:D2}:{duration.Seconds:D2}";
+        }
+
+        return $"{(int)duration.TotalMinutes}:{duration.Seconds:D2}";
+    }
+
+    private static Playlist Clone(Playlist source) => new()
+    {
+        Id = source.Id,
+        Name = source.Name,
+        Description = source.Description,
+        CreatedAt = source.CreatedAt,
+    };
+}

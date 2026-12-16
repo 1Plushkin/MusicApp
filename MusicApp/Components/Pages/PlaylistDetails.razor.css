@@ -1,0 +1,12 @@
+/* Строки таблицы треков поддерживают перетаскивание для изменения порядка. */
+.drag-row {
+    cursor: grab;
+}
+
+.drag-row:active {
+    cursor: grabbing;
+}
+
+.drag-row--dragging {
+    opacity: 0.4;
+}

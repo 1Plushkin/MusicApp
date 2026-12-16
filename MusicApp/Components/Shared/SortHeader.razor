@@ -1,0 +1,32 @@
+@using MusicApp.Services
+
+@* Кликабельный заголовок столбца таблицы с индикатором сортировки (↑/↓). *@
+
+<button type="button" class="sort-header @(IsActive ? "active" : "")" @onclick="HandleClick">
+    @Label
+    <span class="sort-indicator" aria-hidden="true">@Indicator</span>
+</button>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired]
+    public TrackSortBy Column { get; set; }
+
+    [Parameter]
+    public bool IsActive { get; set; }
+
+    [Parameter]
+    public bool Descending { get; set; }
+
+    [Parameter]
+    public EventCallback<TrackSortBy> OnClick { get; set; }
+
+    private string Indicator => !IsActive ? string.Empty : (Descending ? "↓" : "↑");
+
+    private async Task HandleClick()
+    {
+        await OnClick.InvokeAsync(Column);
+    }
+}
